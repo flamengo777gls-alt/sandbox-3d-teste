@@ -70,6 +70,8 @@ button:hover{border-color:#9ddcff;background:linear-gradient(155deg,#345670,#1b2
 #soundControls.open{display:block}
 #soundControls #masterVolume{width:100%;accent-color:#66c7ff;touch-action:manipulation}
 #soundControls #hudEditOpen,#soundControls #settingsClose{width:100%;margin-top:7px}
+/* Keep selector nodes for audio logic, but remove per-weapon sound choice from the UI at every breakpoint. */
+#soundWeaponLabel,#soundSelect,#soundHint{display:none!important}
 #hudEditor{position:fixed;z-index:30;left:50%;bottom:calc(10px + var(--safe-bottom));transform:translateX(-50%);width:min(94vw,390px);padding:10px;background:rgba(9,16,24,.96);border:1px solid #ffffff66;border-radius:12px;box-shadow:0 8px 30px #000b;display:grid;grid-template-columns:1fr 1fr;gap:6px;pointer-events:auto;touch-action:manipulation}
 #hudEditor[hidden]{display:none!important}#hudEditor label,#hudEditor small{grid-column:1/-1;font-size:11px}#hudEditor select,#hudEditor input{grid-column:1/-1;width:100%;font:inherit;color:#fff;background:#172431;border:1px solid #ffffff55;border-radius:7px;padding:6px}#hudEditor input{padding:0}#hudEditor button{font-size:10px;padding:8px 5px}#hudEditor small{color:#d3e2ed}
 body.hud-editing{cursor:move}body.hud-editing #controls,body.hud-editing #actions,body.hud-editing #newWeapons{pointer-events:auto!important}
@@ -428,7 +430,7 @@ function updateThirdPersonWeapon(){
  if(!thirdPersonWeaponMount)return;
  if(thirdPersonWeaponModel)thirdPersonWeaponMount.remove(thirdPersonWeaponModel);
  const kind=weaponModels[weapon]?weapon:'phys',source=weaponModels[kind];if(!source){thirdPersonWeaponModel=null;worldPhysGun=null;return}
- const gun=source.clone(true);gun.position.set(0,.025,-.02);gun.rotation.set(-.12,Math.PI,0);gun.scale.setScalar(.72);
+ const gun=source.clone(true);gun.rotation.set(-.12,Math.PI,0);gun.scale.setScalar(.72);const grip=kind==='pistol'?new THREE.Vector3(0,-.19,.12):kind==='rifle'?new THREE.Vector3(0,-.18,.13):kind==='sniper'?new THREE.Vector3(0,-.17,.22):new THREE.Vector3(0,-.16,.14);gun.position.copy(grip.multiplyScalar(.72).applyQuaternion(gun.quaternion).negate());
  gun.traverse(o=>{if(o.isMesh){o.castShadow=true;o.frustumCulled=false}});thirdPersonWeaponMount.add(gun);thirdPersonWeaponModel=gun;
  worldPhysGun=kind==='phys'?gun:null;gun.visible=thirdPerson;
 }
@@ -447,7 +449,7 @@ playerModelLoader.load(playerAssetURL,gltf=>{
  playerAvatar.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true}});
  playerRightHand=playerAvatarRig.getObjectByName('hand_right_016')||playerAvatarRig.getObjectByName('hand_right');
  if(playerRightHand){worldPhysGun=makeAvatarGun();}
- const walkJointNames={leftThigh:'thigh_left_020',rightThigh:'thigh_right_023',leftArm:'upper_arm_left_07',rightArm:'upper_arm_right_014'};
+ const walkJointNames={leftThigh:'thigh_left_020',rightThigh:'thigh_right_023',leftArm:'upper_arm_left_07',rightArm:'upper_arm_right_014',leftForearm:'forearm_left_08',rightForearm:'forearm_right_015'};
  for(const [key,name] of Object.entries(walkJointNames)){const bone=playerAvatarRig.getObjectByName(name);if(bone){playerWalkBones[key]=bone;playerWalkRest[key]=bone.quaternion.clone()}}
  syncViewMode();window.__playerDebug={ready:true,hasRig:!!playerAvatarRig,hasRightHand:!!playerRightHand,animations:gltf.animations.length,height:h,bones:(()=>{let n=0;playerAvatarRig.traverse(o=>{if(o.isBone)n++});return n})(),walkJoints:Object.keys(playerWalkBones),gunOnRightHand:!!thirdPersonWeaponModel&&thirdPersonWeaponModel.parent===thirdPersonWeaponMount&&thirdPersonWeaponMount?.parent===playerRightHand,walkSnapshot:()=>({speed:playerWalkSpeed,blend:playerWalkBlend,phase:playerWalkPhase,jointOffsets:Object.fromEntries(Object.entries(playerWalkBones).map(([key,bone])=>[key,bone.quaternion.angleTo(playerWalkRest[key])])),gunOnRightHand:!!thirdPersonWeaponModel&&thirdPersonWeaponModel.parent===thirdPersonWeaponMount&&thirdPersonWeaponMount?.parent===playerRightHand})};
 },undefined,error=>{console.error('Falha ao carregar personagem:',error);toast('Não foi possível carregar personagem');window.__playerDebug={ready:false,error:String(error)}});
@@ -461,6 +463,27 @@ function updateAvatarWalk(dt,horizontalSpeed){
  const angle={leftThigh:playerWalkSwing.leftThigh*cycle,rightThigh:-playerWalkSwing.rightThigh*cycle,leftArm:-playerWalkSwing.leftArm*cycle,rightArm:playerWalkSwing.rightArm*cycle};
  for(const [key,bone] of Object.entries(playerWalkBones)){const rest=playerWalkRest[key];if(!rest)continue;playerWalkDelta.setFromAxisAngle(playerWalkAxis,angle[key]||0);bone.quaternion.copy(rest).multiply(playerWalkDelta)}
 }
+function aimArmChain(upperKey,forearmKey,handKey,targetWorld,side){
+ const upper=playerWalkBones[upperKey],forearm=playerWalkBones[forearmKey],hand=playerAvatarRig.getObjectByName(handKey);if(!upper||!forearm||!hand)return null;
+ playerAvatarRig.updateMatrixWorld(true);
+ const a=upper.getWorldPosition(new THREE.Vector3()),b=forearm.getWorldPosition(new THREE.Vector3()),c=hand.getWorldPosition(new THREE.Vector3());
+ const l1=a.distanceTo(b),l2=b.distanceTo(c),delta=targetWorld.clone().sub(a),dist=delta.length();if(dist<1e-5)return null;
+ const dir=delta.multiplyScalar(1/dist),reach=Math.max(Math.abs(l1-l2)+.005,Math.min(l1+l2-.006,dist)),target=a.clone().addScaledVector(dir,reach);
+ const sideAxis=new THREE.Vector3(side,0,0).applyQuaternion(playerAvatar.getWorldQuaternion(new THREE.Quaternion()));let bend=sideAxis.addScaledVector(dir,-sideAxis.dot(dir));
+ if(bend.lengthSq()<1e-5)bend.set(0,-1,0).addScaledVector(dir,-dir.y);bend.normalize();
+ const along=(l1*l1-l2*l2+reach*reach)/(2*reach),height=Math.sqrt(Math.max(0,l1*l1-along*along)),elbow=a.clone().addScaledVector(dir,along).addScaledVector(bend,height);
+ const rotateSegment=(bone,child,desired)=>{playerAvatarRig.updateMatrixWorld(true);const origin=bone.getWorldPosition(new THREE.Vector3()),end=child.getWorldPosition(new THREE.Vector3()),current=end.sub(origin).normalize(),want=desired.clone().sub(origin).normalize();
+  const worldDelta=new THREE.Quaternion().setFromUnitVectors(current,want),parentQ=bone.parent.getWorldQuaternion(new THREE.Quaternion()),localDelta=parentQ.clone().invert().multiply(worldDelta).multiply(parentQ);bone.quaternion.premultiply(localDelta);playerAvatarRig.updateMatrixWorld(true)};
+ rotateSegment(upper,forearm,elbow);rotateSegment(forearm,hand,target);return {requested:dist,reach,target};
+}
+function updateThirdPersonHoldPose(){
+ if(!thirdPerson||!playerAvatar||!playerAvatarRig||!playerWalkBones.leftForearm||!playerWalkBones.rightForearm)return;
+ playerAvatar.updateMatrixWorld(true);const rightShoulder=playerAvatarRig.getObjectByName('shoulder_right_013'),holdBasis=playerAvatar.getWorldQuaternion(new THREE.Quaternion()),rightGoal=rightShoulder?rightShoulder.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(.10,-.10,.28+Math.cos(playerWalkPhase*2)*.012*playerWalkBlend).applyQuaternion(holdBasis)):playerAvatar.localToWorld(new THREE.Vector3(-.11,1.32,.18));rightGoal.addScaledVector(new THREE.Vector3(0,1,0),Math.sin(playerWalkPhase*2)*.018*playerWalkBlend);
+ aimArmChain('rightArm','rightForearm','hand_right_016',rightGoal,-1);playerAvatarRig.updateMatrixWorld(true);
+ let supportGoal;if(thirdPersonWeaponModel){thirdPersonWeaponModel.updateMatrixWorld(true);supportGoal=thirdPersonWeaponModel.localToWorld(new THREE.Vector3(0,-.015,-.20))}
+ else supportGoal=playerAvatar.localToWorld(new THREE.Vector3(.10,1.29,.40));
+ aimArmChain('leftArm','leftForearm','hand_left_09',supportGoal,1);playerAvatarRig.updateMatrixWorld(true);
+}
 function updatePlayer(dt){
  const oldX=player.pos.x,oldZ=player.pos.z;
  let f=forward(),right=new THREE.Vector3(-f.z,0,f.x),move=new THREE.Vector3();
@@ -473,6 +496,7 @@ function updatePlayer(dt){
  player.pos.x=Math.max(-playerEdge,Math.min(playerEdge,player.pos.x));player.pos.z=Math.max(-playerEdge,Math.min(playerEdge,player.pos.z));
  const actualSpeed=Math.hypot(player.pos.x-oldX,player.pos.z-oldZ)/Math.max(dt,1e-4);updateAvatarWalk(dt,actualSpeed);
  if(thirdPerson){updateThirdPersonCamera()}else{camera.position.copy(player.pos);camera.rotation.order='YXZ';camera.rotation.y=player.yaw;camera.rotation.x=player.pitch}if(playerAvatar){playerAvatar.position.set(player.pos.x,0,player.pos.z);playerAvatar.rotation.y=player.yaw+Math.PI;playerAvatar.visible=thirdPerson}
+ updateThirdPersonHoldPose();
 }
 function animate(){
  requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.033);updatePlayer(dt);updateEnemies(dt);updateAudioListener();
@@ -480,7 +504,7 @@ function animate(){
  world.step(1/60,dt,3);
  for(const o of objects){o.mesh.position.copy(o.body.position);o.mesh.quaternion.copy(o.body.quaternion)}
  if(held){const target=camera.position.clone().add(new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion).multiplyScalar(4));held.body.wakeUp();const delta=new CANNON.Vec3(target.x-held.body.position.x,target.y-held.body.position.y,target.z-held.body.position.z);held.body.velocity.set(delta.x*8,delta.y*8,delta.z*8);held.body.angularVelocity.set(0,0,0)}
- spinMotor=Math.max(0,spinMotor-36*dt);if(originalGunParts.minigun.pivot.visible||weapon==='minigun')originalGunParts.minigun.pivot.rotation.z+=spinMotor*dt;updateArrowShots(performance.now());renderer.render(scene,camera);
+ updateArrowShots(performance.now());renderer.render(scene,camera);
 }
 
 // ---- Armas originais procedurais, sem modelos externos ----
@@ -496,7 +520,7 @@ const weaponBtnsEl=document.getElementById('weaponBtns');
 const customButtonNodes=[...document.querySelectorAll('[data-new-weapon]')];
 const newGunKeys=['minigun','pulse'];
 const newGunButtons=customButtonNodes;
-const muzzlePoints={};let spinMotor=0;const arrowShots=[];
+const muzzlePoints={};const arrowShots=[];
 const gunMats={
  dark:new THREE.MeshStandardMaterial({color:0x17232d,metalness:.72,roughness:.28}),
  steel:new THREE.MeshStandardMaterial({color:0x9baeba,metalness:.82,roughness:.22}),
@@ -510,31 +534,27 @@ function roundedBody(parent,matr,pos,scale){return smoothPart(parent,new THREE.S
 function makeOriginalGun(kind){
  const root=new THREE.Group();root.position.set(.34,-.28,-.62);root.rotation.set(-.04,-.08,0);
  const pivot=new THREE.Group();root.add(pivot);
- roundedBody(root,gunMats.dark,[0,0,-.04],[.18,.14,.36]);
- roundedBody(root,kind==='minigun'?gunMats.steel:gunMats.cyan,[0,.095,-.12],[.135,.048,.25]);
- roundedBody(root,gunMats.rubber,[0,-.145,.105],[.105,.19,.12]);
- tubeZ(root,.05,.25,gunMats.orange,[0,-.24,.11]);
- if(kind==='minigun'){
-  // Six smooth, individually visible barrels spin around the forward axis.
-  for(let n=0;n<6;n++){const a=n*Math.PI/3,x=Math.cos(a)*.095,y=Math.sin(a)*.095;
-   tubeZ(pivot,.032,.66,gunMats.steel,[x,y,-.46]);
-   smoothPart(pivot,new THREE.TorusGeometry(.036,.009,8,18),gunMats.cyan,[x,y,-.79],null,[Math.PI/2,0,0]);
-  }
-  smoothPart(root,new THREE.TorusGeometry(.16,.025,10,28),gunMats.dark,[0,0,-.20],null,[Math.PI/2,0,0]);
-  roundedBody(root,gunMats.cyan,[0,.035,-.20],[.09,.09,.09]);
-  muzzlePoints.minigun=new THREE.Vector3(0,0,-.81);
- }else{
-  tubeZ(root,.044,.72,gunMats.cyan,[0,.02,-.42]);
-  tubeZ(root,.073,.18,gunMats.steel,[0,.02,-.72]);
-  smoothPart(root,new THREE.TorusGeometry(.085,.018,10,24),gunMats.orange,[0,.02,-.72],null,[Math.PI/2,0,0]);
-  roundedBody(root,gunMats.cyan,[0,.10,-.22],[.115,.055,.16]);
-  muzzlePoints.pulse=new THREE.Vector3(0,.02,-.82);
+ if(kind==='minigun') muzzlePoints.minigun=new THREE.Vector3(0,0,-.40);
+ else {
+  roundedBody(root,gunMats.dark,[0,0,-.04],[.18,.14,.36]);roundedBody(root,gunMats.cyan,[0,.095,-.12],[.135,.048,.25]);roundedBody(root,gunMats.rubber,[0,-.145,.105],[.105,.19,.12]);tubeZ(root,.05,.25,gunMats.orange,[0,-.24,.11]);
+  tubeZ(root,.044,.72,gunMats.cyan,[0,.02,-.42]);tubeZ(root,.073,.18,gunMats.steel,[0,.02,-.72]);smoothPart(root,new THREE.TorusGeometry(.085,.018,10,24),gunMats.orange,[0,.02,-.72],null,[Math.PI/2,0,0]);roundedBody(root,gunMats.cyan,[0,.10,-.22],[.115,.055,.16]);muzzlePoints.pulse=new THREE.Vector3(0,.02,-.82);
  }
  root.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=false}});camera.add(root);return {root,pivot};
-}
+ }
 const originalGunParts={minigun:makeOriginalGun('minigun'),pulse:makeOriginalGun('pulse')};
 weaponModels.minigun=originalGunParts.minigun.root;weaponModels.pulse=originalGunParts.pulse.root;
 for(const k of ['minigun','pulse']){const h=makeHands('rifle');h.position.y=.14;h.scale.setScalar(.72);camera.add(h);handGroups[k]=h;}
+// GLB local (offline/APK). Chaingun is a single mesh; its source animation rotates the whole display weapon, not barrels.
+new GLTFLoader().load('./offline-assets/classic-weapon-set-doom.glb',gltf=>{
+ const source=gltf.scene.getObjectByName('chaingun_7');if(!source){console.error('GLB missing chaingun_7');return;}
+ const model=source.clone(true);model.position.set(0,0,0);model.rotation.set(0,0,0);model.scale.set(1,1,1);model.updateMatrixWorld(true);
+ const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3());
+ const factor=.78/Math.max(size.x,size.y,size.z,.001);model.scale.setScalar(factor);model.position.set(-center.x*factor,-center.y*factor,-center.z*factor);
+ model.updateMatrixWorld(true);const fitted=new THREE.Box3().setFromObject(model);muzzlePoints.minigun.set(0,0,fitted.min.z-.015);
+ model.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=false}});originalGunParts.minigun.root.add(model);originalGunParts.minigun.model=model;
+ if(thirdPerson)updateThirdPersonWeapon();
+},undefined,error=>{console.error('Falha ao carregar minigun GLB local',error);document.getElementById('newWeaponStatus').textContent='Falha ao carregar modelo local';});
+
 // Old firearm models/skins are no longer selectable; retain only the construction PhysGun.
 for(const [k,g] of Object.entries(weaponModels))g.visible=(k==='phys');
 for(const [k,g] of Object.entries(handGroups))g.visible=false;
@@ -567,7 +587,7 @@ shoot=function(){
  const candidates=[...objects.map(o=>o.mesh),...wallBodies.map(w=>w.mesh),ground,...enemyMeshes.filter(m=>m.userData.robotEnemy?.alive)];
  const eyeRay=new THREE.Raycaster(aimOrigin,dirFromEye,0,110);const eyeHits=eyeRay.intersectObjects(candidates,false);
  let aimPoint=aimOrigin.clone().addScaledVector(dirFromEye,110);if(eyeHits.length)aimPoint.copy(eyeHits[0].point);
- const gun=weaponModels[weapon];gun.updateWorldMatrix(true,true);const origin=weapon==='minigun'?originalGunParts.minigun.pivot.localToWorld(new THREE.Vector3(.095,0,-.79)):gun.localToWorld(muzzlePoints[weapon].clone());
+ const gun=weaponModels[weapon];gun.updateWorldMatrix(true,true);const origin=gun.localToWorld(muzzlePoints[weapon].clone());
  const dir=aimPoint.clone().sub(origin).normalize();const shotRay=new THREE.Raycaster(origin,dir,0,origin.distanceTo(aimPoint)+.05);const hits=shotRay.intersectObjects(candidates,false);
  let end=aimPoint.clone();if(hits.length){const hit=hits[0];end.copy(hit.point);const obj=objects.find(x=>x.mesh===hit.object);
   const enemy=hit.object.userData.robotEnemy;if(enemy)damageEnemy(enemy,weapon==='pulse'?44:34);
@@ -579,7 +599,7 @@ shoot=function(){
  const shaft=new THREE.Mesh(new THREE.CylinderGeometry(isMinigun?.008:.018,isMinigun?.012:.026,isMinigun?.13:.20,10),new THREE.MeshBasicMaterial({color:isMinigun?0xffd563:0x7df5ff}));shaft.position.y=isMinigun?-.022:-.035;arrow.add(shaft);
  const tip=new THREE.Mesh(new THREE.ConeGeometry(isMinigun?.024:.055,isMinigun?.06:.13,10),new THREE.MeshBasicMaterial({color:0xffffff}));tip.position.y=isMinigun?.085:.13;arrow.add(tip);
  arrow.position.copy(origin);arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir);arrow.userData.start=origin.clone();arrow.userData.end=end.clone();arrow.userData.born=now;arrow.userData.duration=isMinigun?125:205;scene.add(arrow);arrowShots.push(arrow);
- if(weapon==='minigun')spinMotor=22;
+ 
 }
 function updateArrowShots(now){for(let i=arrowShots.length-1;i>=0;i--){const a=arrowShots[i],p=Math.min(1,(now-a.userData.born)/a.userData.duration);a.position.copy(a.userData.start).lerp(a.userData.end,p);if(p>=1){scene.remove(a);a.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose()}});arrowShots.splice(i,1)}}}
 
