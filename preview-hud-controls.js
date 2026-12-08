@@ -22,7 +22,7 @@
  function toggleEditing(on){editing=Boolean(on);moveButton.setAttribute('aria-pressed',String(editing));moveButton.textContent=editing?'Parar de mover':'Mover selecionado';selectTarget()}
  function setOpen(on){settings.classList.toggle('open',Boolean(on));settings.setAttribute('aria-hidden',String(!on));openButton.setAttribute('aria-expanded',String(!!on));if(!on)toggleEditing(false)}
  Object.keys(targets).forEach(k=>apply(k));
- const volume=$('soundVolume'),volumeOut=$('soundVolumeValue');let startVolume=72;try{const v=Number(localStorage.getItem(VOLUME));if(Number.isFinite(v)&&v>=0&&v<=100)startVolume=v}catch{};volume.value=String(startVolume);volumeOut.value=startVolume+'%';volumeOut.textContent=startVolume+'%';window.dispatchEvent(new CustomEvent('sandbox3d-volume-change',{detail:startVolume}));
+ const volume=$('soundVolume'),volumeOut=$('soundVolumeValue');let startVolume=72;try{const raw=localStorage.getItem(VOLUME);if(raw!==null){const v=Number(raw);if(Number.isFinite(v)&&v>=0&&v<=100)startVolume=v}}catch{};volume.value=String(startVolume);volumeOut.value=startVolume+'%';volumeOut.textContent=startVolume+'%';window.dispatchEvent(new CustomEvent('sandbox3d-volume-change',{detail:startVolume}));
  volume.addEventListener('input',()=>{const v=Number(volume.value);volumeOut.value=v+'%';volumeOut.textContent=v+'%';try{localStorage.setItem(VOLUME,String(v))}catch{};window.dispatchEvent(new CustomEvent('sandbox3d-volume-change',{detail:v}))});
  openButton.addEventListener('click',()=>setOpen(!settings.classList.contains('open')));
  $('hudClose').addEventListener('click',()=>setOpen(false));
